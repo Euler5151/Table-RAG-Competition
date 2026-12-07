@@ -1,0 +1,33 @@
+# Table-RAG-Competition 依赖
+#
+# 受 spec RC-2 / NFR-8 约束：不引入 torch / transformers / FlagEmbedding /
+# sentence-transformers 等本地推理依赖，全部模型能力走阿里云百炼云端接口。
+
+# 阿里云百炼（Qwen 系列）SDK
+dashscope>=1.14.0
+# DashScope 兼容模式，用于 thinking 取数计划的 function calling
+openai>=1.14.0
+
+# PDF 解析与页图渲染
+pymupdf>=1.24.0
+pdfplumber>=0.11.0
+
+# 图像处理（RGBA 合成、P 模式转换、webp、缩放切块）
+Pillow>=10.0.0
+
+# 题目清单与提交文件读写。用 openpyxl 而非 pandas 读取，避免类型推断（DA-9）
+openpyxl>=3.1.0
+pandas>=2.0.0
+
+# 配置与密钥
+pyyaml>=6.0.0
+python-dotenv>=1.0.0
+
+# 检索：混合召回（Phase 3）
+numpy>=1.24.0
+jieba>=0.42.1
+rank-bm25>=0.2.2
+faiss-cpu>=1.7.4
+
+# 进度显示
+tqdm>=4.65.0

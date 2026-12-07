@@ -1,0 +1,304 @@
+# -*- coding: utf-8 -*-
+# Table-RAG-Competition 统一配置
+#
+# 所有模型名、Prompt 版本号、阈值、路径、采样次数、并发度集中在本文件。
+# 密钥从环境变量 DASHSCOPE_API_KEY 读取，不落盘、不写入本文件。
+
+# ============= 模型配置 =============
+# 型号均已用当前 DASHSCOPE_API_KEY 实测确认可用（见 plan Phase 0 校准结论）。
+# 注意 qwen-vl-max / qwen-vl-plus 在本账号返回 Model not exist，
+# qwen-vl-max-latest / qwen2.5-vl-* 返回未开通，gte-rerank 返回未开通，
+# 因此视觉主模型用 qwen3-vl-plus，精排用 gte-rerank-v2。
+models:
+  # 表格识别主模型（FR-3），视觉多模态。
+  # 统一使用 qwen3.8-max：实测支持图像输入，且走 OpenAI 兼容通道可调用；
+  # qwen3-vl-plus 走 SDK，能力弱于 qwen3.8-max。
+  vision: qwen3.8-max
+  # 表格识别的 OCR 专用备选，用于与 vision 做交叉比对
+  vision_ocr: qwen-vl-ocr
+  # 文本推理模型（FR-5 仲裁 / FR-6 作答 / thinking 取数计划）
+  # qwen3.8-max 是本账号可用的最高档模型；回滚备选为 qwen-max
+  text: qwen3.8-max
+  # 文本侧调用通道：compatible 走 OpenAI 兼容 HTTP，dashscope 走 SDK 原生调用。
+  # 百炼 SDK 1.27.7 的端点映射表不含 qwen3.8-max，用 SDK 会返回 url error
+  text_api: compatible
+  # 思考型模型默认关闭思考：思考 token 会挤占作答的 max_tokens 预算导致截断
+  text_enable_thinking: false
+  # 表头层数判定（FR-3.7），与文本/视觉统一到 qwen3.8-max
+  header_depth: qwen3.8-max
+  # 百炼向量与精排（RC-3，替代已有项目的本地 bge-reranker）
+  embedding: text-embedding-v4
+  rerank: gte-rerank-v2
+
+  # RC-1 白名单：生成式调用（chat / vision）的模型名必须命中以下任一前缀
+  generation_prefixes:
+    - qwen
+  # RC-3 白名单：非生成式的百炼云端服务模型名必须落在以下显式清单内
+  embedding_allowlist:
+    - text-embedding-v4
+    - text-embedding-v3
+  rerank_allowlist:
+    - gte-rerank-v2
+
+# ============= 路径配置 =============
+# 相对路径一律相对本项目根目录解析；dataset_dir 指向只读的赛题原始数据
+paths:
+  dataset_dir: multimodal_table_recognition
+  files_subdir: files
+  questions_file: tests.xlsx
+  prompts_dir: prompts
+  cache_dir: data/cache
+  page_image_cache: data/cache/page_images
+  table_cache: data/cache/tables
+  fetch_cache: data/cache/fetch
+  page_context_cache: data/cache/page_context
+  # FR-2 辅助文本层抽取缓存（仅用于 FR-9 的 EV-4 交叉校验，不参与作答）
+  text_layer_cache: data/cache/text_layer
+  response_cache: data/cache/responses
+  output_dir: data/output
+  # FR-4 表格库双写产物与 FR-3A 上下文落盘（JSONL 供人工检查，SQLite 供检索）
+  table_store_jsonl: data/output/tables.jsonl
+  table_store_db: data/output/tables.sqlite3
+  page_context_jsonl: data/output/page_context.jsonl
+  # FR-5.5 定位明细，供 eval 统计定位失败率
+  locate_detail: data/output/locate_detail.jsonl
+  # FR-6 / FR-8 逐题作答明细（定位、采样、规范化、投票），供 eval 与探测实验复用
+  solve_detail: data/output/solve_detail.jsonl
+
+# ============= 运行期：限流 / 超时 / 重试 =============
+runtime:
+  # 并发调用数，受百炼 QPS 约束
+  concurrency: 4
+  # 令牌桶每秒补充的令牌数
+  qps: 5
+  # 令牌桶容量
+  burst: 10
+  # 单次调用超时（秒）
+  timeout: 120
+  # 指数退避重试次数，重试耗尽抛明确异常，不静默返回空值（FR-12.1）
+  max_retries: 4
+  backoff_base: 2.0
+  backoff_max: 60
+  # 触发重试的状态码
+  retry_status_codes:
+    - 429
+    - 500
+    - 502
+    - 503
+    - 504
+
+# ============= 页图渲染（FR-1，Phase 2 使用） =============
+# 分辨率策略由 Phase 0 实测标定：qwen3-vl-plus 的 image_tokens 按 32x32 像素
+# 折算 1 token，且在 2496 token（约 2.56MP）处硬封顶。超过封顶后服务端会自行
+# 降采样，token 照付满额而细节丢失，因此必须把像素量压到封顶以下，由本项目
+# 用 LANCZOS 自己控制降采样质量。
+render:
+  dpi: 200
+  min_long_edge: 1024
+  max_long_edge: 2048
+  # 像素量硬上限。2500000 px 约折 2441 image_tokens，刚好压在 2496 封顶之下
+  max_pixels: 2500000
+  # 长宽比超过该值的页面按行带切块
+  tile_aspect_threshold: 3.0
+  # 切块重叠比例
+  tile_overlap_ratio: 0.08
+  # 图像扩展名白名单，必须含 webp（DA-5）
+  image_extensions:
+    - .png
+    - .jpg
+    - .jpeg
+    - .webp
+
+# ============= 表格解析（FR-3，两段式） =============
+table_parse:
+  # 单次调用输出上限。第一段只出骨架，输出量远小于全量物化
+  max_tokens: 8192
+  # 结构校验失败后的重试次数（FR-3.3），重试用更低温度
+  retries: 1
+  retry_temperature: 0.0
+  # FR-3.1a 自适应物化阈值：单元格数不超过此值的表格在第一段直接全量物化，
+  # 跳过第二段。300 取自 Phase 0 实测的安全区间上界（DA-12：约 800 单元格必退化）
+  full_materialize_cells: 300
+  # 第二段定向取数的单次输出上限。实测 071.pdf 一次取 4 行 x 25 列 = 100 个单元格，
+  # 缩进格式 JSON 约 5000 token 会在 4096 处被截断（finish_reason=length），
+  # 紧凑单行格式约 2500 token；取 8192 给多行批量留余量
+  fetch_max_tokens: 8192
+
+# ============= 页面上下文（FR-3A 独立通道） =============
+page_context:
+  max_tokens: 2048
+  retries: 1
+  retry_temperature: 0.0
+
+# ============= 辅助文本层（FR-2，仅用于 EV-4 交叉校验） =============
+# 文本层不参与作答（RC-5），只用于与 VLM 结果做一致性比对。
+# 阈值按 Phase 0 实测标定：正常财报有效字符占比 0.74~0.85、乱码占比 <= 0.006；
+# CMap 损坏的 071/072/073 有效占比 0.15~0.22、乱码占比 0.19~0.41。
+text_layer:
+  # 少于该字符数视为无文本层（002.pdf 仅抽出 1 个字符，属纯扫描件）
+  min_chars: 20
+  # 有效字符（中日韩字符 + ASCII 字母数字）占比下限
+  min_meaningful_ratio: 0.35
+  # 可打印字符占比下限
+  min_printable_ratio: 0.90
+  # 乱码符号占比上限
+  max_garbled_ratio: 0.10
+
+# ============= 作答与投票（FR-6 / FR-8） =============
+solve:
+  # 自一致性采样次数
+  samples: 3
+  # 采样温度，必须大于 0 才能产生候选差异（FR-8.1）
+  sample_temperature: 0.7
+  # 单次确定性调用温度
+  final_temperature: 0.0
+  # 众数占比低于该值标记 LowConfidence（FR-8.4）
+  consistency_threshold: 0.6
+  # parse_confidence 低于该值时 extract 题强制走视觉通道（FR-6.2）
+  vision_fallback_confidence: 0.7
+  # 视觉通道触发的颜色/图形类关键词
+  vision_intent_keywords:
+    - 颜色
+    - 红色
+    - 绿色
+    - 蓝色
+    - 黄色
+    - 方块
+    - 图形
+    - 图标
+    - 阴影
+  # 作答阶段单次输出上限。json_array 题最多列出几十个字段，2048 足够
+  answer_max_tokens: 2048
+  # thinking 取数计划为单行 JSON，坐标与操作数很少，2048 足够
+  plan_max_tokens: 2048
+
+# ============= 答案规范化开关（FR-7.7，供 spec 6.4 探测实验翻转） =============
+normalize:
+  strip_thousands: true
+  collapse_whitespace: true
+  json_compact: true
+  json_ensure_ascii: false
+  # FR-7.5 剥离「根据表格」「答案是」「答：」等说明性前缀
+  strip_explanatory_prefix: true
+  # FR-7.1 去除货币符号与单位后缀（元/万元/百万元/%），只作用于 number 答案
+  strip_currency_units: true
+
+# ============= 业务规则引擎（P0，spec 8.6） =============
+# 纯本地校验，零云端调用。规则只发现异常并标记可疑 Cell（写入 solve_detail 的
+# rule_flags 与 anomalies.jsonl 的 RuleViolation），绝不覆盖最终答案；
+# 答案覆盖由后续 P1/P2 消费标记后决定。
+rules:
+  # 总开关；关闭后不写 rule_flags，也不产生 RuleViolation 异常
+  enabled: true
+  # 合计关系校验容差：|合计 - 子项和| <= max(total_abs_tolerance, total_rel_tolerance * |合计|)
+  # 相对容差处理财报小数位四舍五入（如分项各保留 2 位小数相加与合计的尾差）
+  total_rel_tolerance: 0.005
+  total_abs_tolerance: 0.01
+  # 识别合计行的关键词：出现在行标签（row_labels）或首列单元格文本中即视为合计行
+  total_row_keywords:
+    - 合计
+    - 小计
+    - 总计
+    - 共计
+    - 总和
+  # 判定题目问百分比的关键词；命中后对可解析为数值的答案做 [0, 100] 范围校验
+  percentage_keywords:
+    - 百分比
+    - 比例
+    - 占比
+    - 比重
+  # 判定题目问日期的关键词；命中后校验答案可解析为 date_formats 中的任一格式
+  date_question_keywords:
+    - 日期
+    - 年月日
+    - 出生
+    - 成立
+  # 允许的日期格式（strptime 指令）
+  date_formats:
+    - "%Y-%m-%d"
+    - "%Y年%m月%d日"
+    - "%Y/%m/%d"
+  # 是否对负数 number 答案打标（亏损/减少可能合法，仅标记不否决）
+  flag_negative_number: true
+
+# ============= 分歧样本交叉复核（P1，spec 8.6） =============
+# 采样有分歧的题只用多数票接受，证据强度不足。这里用「与原通道不同的上下文」
+# 复核一次：与原众数一致则提升置信，不一致则标记可疑交 P2/P3。
+# 只动作答末端，不碰识别链路；只覆盖分歧题，增量调用量可控。
+# 复核结论绝不直接覆盖众数答案（覆盖权在 P2 的 OCR 交叉之后）。
+recheck:
+  # 总开关；关闭后不发起复核调用，也不写 recheck 字段
+  enabled: true
+  # 触发阈值：众数占比低于该值（< 1.0 即存在采样分歧）才复核
+  trigger_consistency_below: 1.0
+  # 只复核 number 与短字符串。json / json_array 的复核不可用：视觉通道无法
+  # 复现原答案的结构（实测返回 header_row_1 之类另一套字段），按结构比对必然
+  # 判不一致，会把「结构表述不同」误当成「数值读错」。
+  # 长句字符串同样不纳入：措辞差异过大，任何比对都会退化成主观判断
+  formats:
+    - number
+    - string
+  # 字符串答案超过该长度就不复核，只处理短答案（名称、类别、数量级短语）
+  max_string_chars: 40
+  # 复核采样次数。视觉复核走视觉通道的采样温度（非确定性），
+  # 单次采样噪声大，取 3 次投票后再与原众数比，避免把偶发读数当成真不一致
+  samples: 3
+  # 复核与原众数一致时把 consistency 提升到该值（FR-8.4 的置信提级）
+  confirm_consistency: 1.0
+
+# ============= OCR-结构交叉校验（P2，spec 8.6） =============
+# VLM 一次出「文字 + 结构」时，字对格错 / 看错字无法自证。这里用 qwen-vl-ocr
+# 独立出纯文本，与结构侧数值 token 做召回比对：结构里的数值若在 OCR 文本里
+# 找不到，就把对应单元格标为可疑，交 P3 裁剪放大重识别。
+# 只做旁证与标记，绝不改写任何单元格文本。
+ocr_crosscheck:
+  # 总开关；关闭后不发起 OCR 调用，也不写 ocr_crosscheck 字段
+  enabled: true
+  # 单次 OCR 输出上限。整页逐行转录通常 1k token 以内
+  max_tokens: 2048
+  # 两侧数值 token 少于此数则跳过比对：没有足够客观依据时不下结论
+  min_tokens: 3
+  # 允许的召回缺口：结构侧 token 中未在 OCR 文本出现的比例上限，
+  # 超过即判定不一致。0.1 容忍 OCR 对相似字形的漏读，又不放过整格错值
+  mismatch_ratio: 0.1
+
+# ============= structure 题（FR-6.1） =============
+structure:
+  # 固定表头层数；null 表示由模型按 FR-3.7 判定
+  header_depth_override: null
+  # header_depth 投票众数不唯一时取较小值（FR-8.2）
+  header_depth_tie_policy: smaller
+
+# ============= 检索（FR-5，Phase 3 使用） =============
+retriever:
+  hybrid_alpha: 0.5
+  # weighted 或 rrf
+  fusion: weighted
+  initial_k: 10
+  final_k: 5
+  # 仲裁置信度低于该值触发 TableLocateFallback（FR-5.6）
+  arbitrate_confidence: 0.6
+  # 百炼 Embedding 单次批量上限，云端接口上限 25，取 16 留余量
+  embedding_batch_size: 16
+
+# ============= Prompt 版本号（FR-12.4，写入产物用于追溯） =============
+prompt_versions:
+  # 两段式解析（FR-3）
+  table_survey: v1
+  # v2 改为按叶列顺序输出 values 数组、列号由本地按位置确定：
+  # 实测 25 列宽表上让模型自报绝对列号会整体错位一格
+  # v3 明确 requested_cols 只影响本地保留列，values 仍须给满 col_count 个值：
+  # v2 下整列取数时模型只回 1 个值，values 长度校验整行丢弃
+  table_fetch: v3
+  row_locate: v1
+  # FR-3.16 表头精修（裁图表头带单独读）
+  table_header: v1
+  # FR-3A 页面上下文独立通道
+  page_context: v1
+  # 定位与作答
+  table_locate: v1
+  extract_text: v1
+  extract_vision: v1
+  thinking_plan: v1
+  # P2 OCR 交叉通道（qwen-vl-ocr 逐行纯文本转录）
+  ocr_extract: v1

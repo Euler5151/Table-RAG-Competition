@@ -1,0 +1,32 @@
+# ============= 敏感文件 =============
+.env
+.env.local
+.env.*.local
+
+# ============= Python =============
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+
+# ============= 虚拟环境 =============
+venv/
+.venv/
+env/
+
+# ============= IDE =============
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# ============= 运行产物与缓存（重建即可，不入库） =============
+data/cache/
+data/output/
+*.log
+*.tmp
+
+# ============= 赛题原始数据（不随代码发布，需自行获取） =============
+multimodal_table_recognition/
