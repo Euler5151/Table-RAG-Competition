@@ -2,7 +2,7 @@
 
 天池赛题：AI大模型赛 - 知乎知学堂大模型挑战赛
 赛题入口：<https://tianchi.aliyun.com/competition/entrance/532510/information>
-本地数据：`d:\M\AI\RAG\Table-RAG-Competition\multimodal_table_recognition`（只读，路径由 `config.yaml` 的 `paths.dataset_dir` 指定）
+本地数据：`<repo>/multimodal_table_recognition`（只读，路径由 `config.yaml` 的 `paths.dataset_dir` 指定）
 本文档状态：待评审（评审通过前不进入实现）
 
 ***

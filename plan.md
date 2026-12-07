@@ -8,7 +8,7 @@
 
 | 决策项 | 结论 | 依据 |
 | --- | --- | --- |
-| 项目位置 | 新建 `d:\M\AI\RAG\Table-RAG-Competition`，与已有三个项目平级、互不依赖 | 项目记忆硬约束：三个已有项目须保持独立可运行；用户规则：不修改已完成的功能 |
+| 项目位置 | 新建 `Table-RAG-Competition`，与已有三个项目平级、互不依赖 | 项目记忆硬约束：三个已有项目须保持独立可运行；用户规则：不修改已完成的功能 |
 | 模型档位 | 精度优先，**全链路所有生成式环节统一 `qwen3.8-max`**（视觉读页 / 文本推理 / 表头判定 / 视觉兜底）；OCR 交叉比对备选 `qwen-vl-ocr`（已在 config 配置，P2 接入）；关键题 3 次采样投票 | 得分 = 正确题数 / 908 × 100，无题型加权；一次做对的收益远大于省 token。Phase 0 实测原计划的 `qwen-vl-max` 本账号返回 Model not exist；后统一收敛到 `qwen3.8-max`，并由 OpenAI 兼容端点调用（SDK 端点映射表不含该模型名） |
 | 精排模型 | `gte-rerank-v2` | 原计划的 `gte-rerank` 实测未开通；RC-2/RC-3 禁止本地私有模型，已有项目的 `LocalReranker`（bge-reranker-large）不可用 |
 | 向量模型 | `text-embedding-v4` | 实测可用 |
