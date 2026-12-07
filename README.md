@@ -62,15 +62,30 @@ Table-RAG-Competition/
 └── plan.md                  实施计划
 ```
 
-## 环境准备
+## 环境要求
+
+| 项目 | 要求 |
+|------|------|
+| 操作系统 | Windows / Linux / macOS；本文命令示例以 Windows PowerShell 为主 |
+| Python | 3.9+，开发与验证环境为 3.13 |
+| 本地推理 | 不需要 GPU，也不安装 torch / transformers / FlagEmbedding / sentence-transformers；所有模型能力走云端接口 |
+| API Key | 必须设置 `DASHSCOPE_API_KEY`，仅从环境变量读取，不落盘、不写入 `config.yaml` |
+| 账号模型权限 | 需已开通 `qwen3.8-max`（视觉 + 文本）、`qwen-vl-ocr`、`text-embedding-v4`、`gte-rerank-v2` |
+| 网络 | 可访问 `https://dashscope.aliyuncs.com`，SDK 调用与 compatible-mode HTTP 两条通道都要通 |
+| 磁盘 | 赛题原始数据约 18 MB；全量 908 题的解析缓存与输出实测约 81 MB（cache 63 MB + output 18 MB），建议预留 500 MB |
+| 数据 | `multimodal_table_recognition/` 下的赛题数据需自行获取，见下方「数据准备」 |
+
+### 安装依赖
 
 ```bash
-pip install -r requirements.txt
+pip install -r requirements.txt -i https://pypi.tuna.tsinghua.edu.cn/simple
 ```
 
-需要 Python 3.9+（开发环境为 3.13）。
+依赖清单见 `requirements.txt`，主要包括 DashScope SDK、OpenAI 兼容客户端、PyMuPDF / pdfplumber、Pillow、openpyxl / pandas、FAISS、jieba / rank-bm25 等。
 
-配置密钥（不落盘、不写入 config.yaml）：
+### 配置密钥
+
+密钥只从环境变量读取（不落盘、不写入 `config.yaml`）：
 
 ```bash
 # Windows PowerShell
@@ -79,6 +94,16 @@ $env:DASHSCOPE_API_KEY="your_dashscope_api_key"
 # Linux / macOS
 export DASHSCOPE_API_KEY="your_dashscope_api_key"
 ```
+
+也可以复制 `.env.example` 为 `.env` 后填写，项目启动时会自动加载；`.env` 已在 `.gitignore` 中，不会提交。
+
+### 依赖自检
+
+```bash
+python -c "import dashscope, openai, pymupdf, pdfplumber, PIL, openpyxl, pandas, faiss, jieba, rank_bm25; print('deps ok')"
+```
+
+全部依赖可导入即环境就绪；`eval` 离线自检与 `parse` / `solve` 的用法见下方「使用」，其中 `parse` / `solve` 需要网络与有效 Key，首次运行前请先完成「数据准备」。
 
 ## 数据准备
 
