@@ -1,0 +1,142 @@
+# Table-RAG-Competition
+
+面向复杂表格问答的端到端流水线：把 PDF / 图片中的表格识别成结构化数据，定位题目相关行，取数作答，并用多路交叉校验压低幻觉。
+
+所有模型能力走阿里云百炼云端接口，本地不做推理（不依赖 torch / transformers / FlagEmbedding）。
+
+## 特性
+
+- **表格识别**：VLM 识别 + 跨页表格拼接 + 表头层级判定 + 结构自洽校验
+- **定位取数**：表格骨架 → 行定位 → 按需补取，避免整表塞进上下文
+- **多通道作答**：文本（表格结构）、视觉（页图直答）、thinking（取数计划 + 本地计算）
+- **自一致性投票**：多次采样后按规范化结果投票，平票取最短候选并留痕
+- **答案规范化**：number / string / json / json_array 四类格式，非法结果显式判错
+- **交叉校验（只标记不覆盖答案）**
+  - P0 业务规则反向校验：合计 = 子项和、百分比区间、日期格式、负数标记
+  - P1 分歧复核：用另一证据源（表格结构 ↔ 页图像素）复核，一致则提置信，不一致则标可疑
+  - P2 OCR 交叉：qwen-vl-ocr 独立出纯文本，与结构侧数值做召回比对
+- **离线自检 EV-1 ~ EV-15**：不调用云端即可评估解析、检索、作答、提交各环节质量
+- **分歧仲裁**：模型或参数变更后，用独立复核证据在两份结果间做选择，而非全盘替换
+
+## 目录结构
+
+```
+Table-RAG-Competition/
+├── main.py                  CLI 入口（parse / solve / eval / submit / cost / arbitrate）
+├── prompt.py                VLM 直接解题基线脚本（用于对照）
+├── config.yaml              模型、Prompt 版本、阈值、路径、采样等统一配置
+├── src/
+│   ├── doc_loader.py        文档装载与页图渲染
+│   ├── html_table.py        表格数据结构与自洽校验
+│   ├── table_survey.py      表格摸底识别
+│   ├── table_fetch.py       行级补取 + P2 OCR 交叉
+│   ├── table_retriever.py   表格检索与定位
+│   ├── solver.py            作答主流程与各通道
+│   ├── voting.py            自一致性投票
+│   ├── normalizer.py        答案规范化
+│   ├── rules.py             P0 业务规则反向校验
+│   ├── recheck.py           P1 分歧复核判定
+│   ├── ocr_crosscheck.py    P2 OCR-结构交叉
+│   ├── arbitrate.py         分歧仲裁合并
+│   ├── evaluator.py         EV-1 ~ EV-15 离线自检
+│   └── submission.py        提交物生成与校验
+├── prompts/                 Prompt 模板（带版本号）
+├── benchmarks/              阶段校准与离线评测脚本
+├── spec.md                  需求与验收标准
+└── plan.md                  实施计划
+```
+
+## 环境准备
+
+```bash
+pip install -r requirements.txt
+```
+
+需要 Python 3.9+（开发环境为 3.13）。
+
+配置密钥（不落盘、不写入 config.yaml）：
+
+```bash
+# Windows PowerShell
+$env:DASHSCOPE_API_KEY="your_dashscope_api_key"
+
+# Linux / macOS
+export DASHSCOPE_API_KEY="your_dashscope_api_key"
+```
+
+## 数据准备
+
+赛题原始数据不随仓库发布，请自行获取后放到：
+
+```
+multimodal_table_recognition/
+├── files/                 待识别的 PDF / JPG / PNG / WEBP
+├── tests.xlsx             题目清单
+└── submit-template.xlsx   提交模板
+```
+
+路径可通过 `config.yaml` 的 `paths.dataset_dir` / `paths.files_subdir` / `paths.questions_file` 调整。
+
+## 使用
+
+```bash
+# 1. 文档装载 + 表格识别 + 建表格库
+python main.py parse
+
+# 2. 题目定位 + 作答 + 投票 + 规范化
+python main.py solve
+python main.py solve --ids 1,2,3 --limit 10        # 只跑指定题
+python main.py solve --types extract,thinking       # 只跑指定题型
+python main.py solve --force                        # 忽略响应缓存重算
+python main.py solve --append                       # 分批续跑，不清空已有明细
+
+# 3. 离线自检（EV-1 ~ EV-15，不产生云端调用）
+python main.py eval
+
+# 4. 生成提交物并校验
+python main.py submit
+python main.py submit --strict                      # 有告警即非零退出
+
+# 5. 成本与耗时报表
+python main.py cost
+python main.py cost --group-by stage,model
+
+# 6. 失败重跑与分歧仲裁
+python main.py solve --ids <题号> --recheck-all     # 对全部客观格式题强制交叉复核
+python main.py arbitrate --base <基线明细> --dry-run  # 先看判定分布
+python main.py arbitrate --base <基线明细>            # 合并并写出
+```
+
+产物默认写入 `data/output/`：
+
+| 文件 | 说明 |
+|---|---|
+| `submission.xlsx` | 提交物（两列：id、answer） |
+| `solve_detail.jsonl` | 逐题明细，含采样、投票、复核、规则标记 |
+| `tables.jsonl` | 表格库（JSONL，便于人工检查） |
+| `tables.sqlite3` | 表格库（SQLite，供检索） |
+| `anomalies.jsonl` | 异常留痕 |
+| `eval_report.md` / `eval_report.json` | 离线自检报告 |
+
+## 配置要点
+
+所有参数集中在 `config.yaml`，主要分段：
+
+- `models`：识别 / 文本 / OCR / 向量 / 精排模型名，附 RC-1、RC-3 白名单校验
+- `prompt_versions`：各 Prompt 的版本号，变更 Prompt 时同步递增
+- `solve`：采样次数、采样温度、一致性阈值
+- `recheck`：分歧复核开关、触发阈值、采样次数、字符串长度上限
+- `rules`：合计容差、合计行关键词、百分比与日期关键词、日期格式
+- `ocr_crosscheck`：OCR 交叉开关、token 下限、召回缺口阈值
+- `paths`：数据、缓存、输出路径
+
+## 设计纪律
+
+1. **不静默兜底**：解析失败、格式非法、调用失败都显式记录异常并暴露，不用默认值掩盖
+2. **交叉校验只标记**：P0 / P1 / P2 均只写标记与可疑坐标，不直接覆盖答案；覆盖权在有独立证据的仲裁环节
+3. **可离线复现**：评测与仲裁均为纯本地逻辑，零云端调用
+4. **不做本地推理**：模型能力全部走云端接口
+
+## 许可
+
+[MIT](LICENSE)
